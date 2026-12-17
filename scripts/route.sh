@@ -46,7 +46,7 @@ job_names="$(jq -c 'with_entries(select(.value.name? | type == "string" and (con
 [[ -n "$job_names" ]] || job_names=null
 routed="$(jq -c --arg route "${GITHUB_JOB:-}" --arg default "$default_label" '
   [.[] | .["runs-on"]? | strings
-   | capture("needs\\.\($route)\\.outputs\\.runners.*?\\)\\s*(?:\\.(?<dot>[A-Za-z0-9_-]+)|\\[\\s*[\u0022\u0027](?<idx>[A-Za-z0-9_-]+)[\u0022\u0027]\\s*\\])(?=(?>(?:\\s*\\|\\|\\s*fromJSON\\([^()]*\\.outputs\\.runners[^)]*\\)\\s*(?:\\.[A-Za-z0-9_-]+|\\[[^\\]]*\\]))*)(?:\\s*\\|\\|\\s*(?:(?<computed>[^\\s\u0022\u0027]|\u0027[^\u0027]*\u0027\\s*[=!<>&])|[\u0022\u0027](?<label>[^\u0022\u0027]+)[\u0022\u0027]))?)"; "g")
+   | capture("needs\\.\($route)\\.outputs\\.runners.*?\\)\\s*(?:\\.(?<dot>[A-Za-z0-9_-]+)|\\[\\s*[\u0022\u0027](?<idx>[A-Za-z0-9_-]+)[\u0022\u0027]\\s*\\])(?=(?>(?:[\\s)]*\\|\\|[\\s(]*fromJSON\\([^()]*\\.outputs\\.runners[^)]*\\)\\s*(?:\\.[A-Za-z0-9_-]+|\\[[^\\]]*\\]))*)(?:[\\s)]*\\|\\|\\s*(?:(?<computed>[^\\s\u0022\u0027]|\u0027[^\u0027]*\u0027\\s*[=!<>&])|[\u0022\u0027](?<label>[^\u0022\u0027]+)[\u0022\u0027]))?)"; "g")
    | {key: (.dot // .idx), value: (if .computed then null else .label // $default end)}]
   | sort_by(.value == null) | from_entries' <<<"$workflow_jobs" 2>/dev/null)" || routed='{}'
 [[ -n "$routed" ]] || routed='{}'
