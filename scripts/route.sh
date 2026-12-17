@@ -31,14 +31,6 @@ use_default() {
 
 trap 'use_default "CostGraph AutoPilot hit an unexpected error."' ERR
 
-COSTGRAPH_API_KEY="${INPUT_API_KEY:-${COSTGRAPH_API_KEY:-}}"
-if [[ -z "$COSTGRAPH_API_KEY" ]]; then
-  echo "::notice::CostGraph AutoPilot is not signed in, so jobs use their default runner. Pull requests from forks are never signed in."
-  finish "$default_label" "$jobs"
-  exit 0
-fi
-echo "::add-mask::$COSTGRAPH_API_KEY"
-
 event_path="${GITHUB_EVENT_PATH:-/dev/null}"
 repository="${GITHUB_REPOSITORY:-}"
 workflow_path="${GITHUB_WORKFLOW_REF:-}"
@@ -52,23 +44,32 @@ workflow_jobs="$(curl -fsS --max-time 3 -H "Authorization: Bearer ${ROUTE_GITHUB
 job_names="$(jq -c 'with_entries(select(.value.name? | type == "string" and (contains("${{") | not)) | .value = .value.name)
                     | if length == 0 then null else . end' <<<"$workflow_jobs" 2>/dev/null)" || job_names=null
 [[ -n "$job_names" ]] || job_names=null
-if [[ "$jobs" == '{}' && -n "${GITHUB_JOB:-}" ]]; then
-  routed="$(jq -c --arg route "$GITHUB_JOB" --arg default "$default_label" '
-    [.[] | .["runs-on"]? | strings
-     | capture("needs\\.\($route)\\.outputs\\.runners.*?\\)\\s*(?:\\.(?<dot>[A-Za-z0-9_-]+)|\\[\\s*[\u0022\u0027](?<idx>[A-Za-z0-9_-]+)[\u0022\u0027]\\s*\\])(?:\\s*\\|\\|\\s*(?:[\u0022\u0027](?<label>[^\u0022\u0027]+)[\u0022\u0027]|(?<computed>[^\\s\u0022\u0027])))?")
-     | {key: (.dot // .idx), value: (if .computed then null else .label // $default end)}]
-    | from_entries' <<<"$workflow_jobs" 2>/dev/null)" || routed='{}'
-  [[ -n "$routed" ]] || routed='{}'
-  jobs="$(jq -c 'with_entries(select(.value != null))' <<<"$routed")"
-  own_runner="$(jq -r 'with_entries(select(.value == null)) | keys | join(", ")' <<<"$routed")"
-  if [[ -n "$own_runner" ]]; then
-    echo "::notice::These jobs compute their own runner label, so they keep it: $own_runner."
-    if [[ "$jobs" == '{}' ]]; then
-      finish "$default_label" '{}'
-      exit 0
-    fi
+routed="$(jq -c --arg route "${GITHUB_JOB:-}" --arg default "$default_label" '
+  [.[] | .["runs-on"]? | strings
+   | capture("needs\\.\($route)\\.outputs\\.runners.*?\\)\\s*(?:\\.(?<dot>[A-Za-z0-9_-]+)|\\[\\s*[\u0022\u0027](?<idx>[A-Za-z0-9_-]+)[\u0022\u0027]\\s*\\])(?=(?>(?:\\s*\\|\\|\\s*fromJSON\\([^()]*\\.outputs\\.runners[^)]*\\)\\s*(?:\\.[A-Za-z0-9_-]+|\\[[^\\]]*\\]))*)(?:\\s*\\|\\|\\s*(?:(?<computed>[^\\s\u0022\u0027]|\u0027[^\u0027]*\u0027\\s*[=!<>&])|[\u0022\u0027](?<label>[^\u0022\u0027]+)[\u0022\u0027]))?)"; "g")
+   | {key: (.dot // .idx), value: (if .computed then null else .label // $default end)}]
+  | sort_by(.value == null) | from_entries' <<<"$workflow_jobs" 2>/dev/null)" || routed='{}'
+[[ -n "$routed" ]] || routed='{}'
+[[ "$jobs" != '{}' ]] || jobs="$routed"
+jobs="$(jq -c --argjson routed "$routed" 'with_entries(select(.key as $key | $routed | has($key) and .[$key] == null | not))' <<<"$jobs")"
+own_runner="$(jq -r 'map_values(select(. == null)) | keys | join(", ")' <<<"$routed")"
+if [[ -n "$own_runner" ]]; then
+  echo "::notice::These jobs compute their own runner label, so they keep it: $own_runner."
+  if [[ "$jobs" == '{}' ]] && ! grep -qE "needs\.${GITHUB_JOB:-}\.outputs\.runner[^s]" <<<"$workflow_jobs"; then
+    finish "$default_label" '{}'
+    exit 0
   fi
 fi
+
+COSTGRAPH_API_KEY="${INPUT_API_KEY:-${COSTGRAPH_API_KEY:-}}"
+if [[ -z "$COSTGRAPH_API_KEY" ]]; then
+  [[ -n "${ROUTE_JOBS:-}" ]] || jobs='{}'
+  echo "::notice::CostGraph AutoPilot is not signed in, so jobs use their default runner. Pull requests from forks are never signed in."
+  finish "$default_label" "$jobs"
+  exit 0
+fi
+echo "::add-mask::$COSTGRAPH_API_KEY"
+
 split_list() {
   tr -s ', ' '\n' <<<"$1" | jq -Rsc 'split("\n") | map(select(length > 0)) | if length == 0 then null else . end'
 }

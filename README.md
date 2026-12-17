@@ -343,9 +343,9 @@ routing job costs, so keep it on a fixed runner, and leave the routing job out
 of workflows that have nothing worth routing.
 
 Routed jobs can run on any operating system, including macOS and Windows.
-A job whose label after `||` is an expression, such as `matrix.os`, keeps the
-runner that expression gives, so each matrix leg stays on its own operating
-system.
+A job that reads `runners` and whose label after `||` is an expression, such as
+`matrix.os`, keeps the runner that expression gives, so each matrix leg stays on
+its own operating system.
 Pull requests from forks get no credentials, so their jobs always use their
 default labels.
 
