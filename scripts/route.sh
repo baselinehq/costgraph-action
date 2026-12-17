@@ -53,12 +53,21 @@ job_names="$(jq -c 'with_entries(select(.value.name? | type == "string" and (con
                     | if length == 0 then null else . end' <<<"$workflow_jobs" 2>/dev/null)" || job_names=null
 [[ -n "$job_names" ]] || job_names=null
 if [[ "$jobs" == '{}' && -n "${GITHUB_JOB:-}" ]]; then
-  jobs="$(jq -c --arg route "$GITHUB_JOB" --arg default "$default_label" '
+  routed="$(jq -c --arg route "$GITHUB_JOB" --arg default "$default_label" '
     [.[] | .["runs-on"]? | strings
-     | capture("needs\\.\($route)\\.outputs\\.runners.*?\\)\\s*(?:\\.(?<dot>[A-Za-z0-9_-]+)|\\[\\s*[\u0022\u0027](?<idx>[A-Za-z0-9_-]+)[\u0022\u0027]\\s*\\])(?:\\s*\\|\\|\\s*[\u0022\u0027](?<label>[^\u0022\u0027]+)[\u0022\u0027])?")
-     | {key: (.dot // .idx), value: (.label // $default)}]
-    | from_entries' <<<"$workflow_jobs" 2>/dev/null)" || jobs='{}'
-  [[ -n "$jobs" ]] || jobs='{}'
+     | capture("needs\\.\($route)\\.outputs\\.runners.*?\\)\\s*(?:\\.(?<dot>[A-Za-z0-9_-]+)|\\[\\s*[\u0022\u0027](?<idx>[A-Za-z0-9_-]+)[\u0022\u0027]\\s*\\])(?:\\s*\\|\\|\\s*(?:[\u0022\u0027](?<label>[^\u0022\u0027]+)[\u0022\u0027]|(?<computed>[^\\s\u0022\u0027])))?")
+     | {key: (.dot // .idx), value: (if .computed then null else .label // $default end)}]
+    | from_entries' <<<"$workflow_jobs" 2>/dev/null)" || routed='{}'
+  [[ -n "$routed" ]] || routed='{}'
+  jobs="$(jq -c 'with_entries(select(.value != null))' <<<"$routed")"
+  own_runner="$(jq -r 'with_entries(select(.value == null)) | keys | join(", ")' <<<"$routed")"
+  if [[ -n "$own_runner" ]]; then
+    echo "::notice::These jobs compute their own runner label, so they keep it: $own_runner."
+    if [[ "$jobs" == '{}' ]]; then
+      finish "$default_label" '{}'
+      exit 0
+    fi
+  fi
 fi
 split_list() {
   tr -s ', ' '\n' <<<"$1" | jq -Rsc 'split("\n") | map(select(length > 0)) | if length == 0 then null else . end'
